@@ -1,0 +1,445 @@
+diff --git a/bridge-go/bridge/events.go b/bridge-go/bridge/events.go
+index 293bf0b..6bde8ba 100644
+--- a/bridge-go/bridge/events.go
++++ b/bridge-go/bridge/events.go
+@@ -13,6 +13,7 @@ import (
+ 	"go.mau.fi/whatsmeow/proto/waArmadilloXMA"
+ 	"go.mau.fi/whatsmeow/proto/waCommon"
+ 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
++	"go.mau.fi/whatsmeow/proto/waMsgApplication"
+ 	"go.mau.fi/whatsmeow/types/events"
+ 
+ 	"go.mau.fi/mautrix-meta/pkg/messagix"
+@@ -103,6 +104,8 @@ type Attachment struct {
+ 	MediaSHA256    []byte `json:"mediaSha256,omitempty"`
+ 	MediaEncSHA256 []byte `json:"mediaEncSha256,omitempty"`
+ 	DirectPath     string `json:"directPath,omitempty"`
++	// Set when the media arrived inside a ConsumerApplication.ViewOnceMessage
++	ViewOnce bool `json:"viewOnce,omitempty"`
+ }
+ 
+ // ReplyTo represents reply info
+@@ -110,6 +113,21 @@ type ReplyTo struct {
+ 	MessageID string `json:"messageId"`
+ 	SenderID  int64  `json:"senderId,omitempty"`
+ 	Text      string `json:"text,omitempty"`
++	// Media carried by the quoted message, when the bridge can decode it.
++	// Lets a reply replay the media even after the in-memory attachment
++	// cache is gone (e.g. after a restart) - what `!once -s` falls back to.
++	Type           string `json:"type,omitempty"`
++	MimeType       string `json:"mimeType,omitempty"`
++	FileName       string `json:"fileName,omitempty"`
++	FileSize       int64  `json:"fileSize,omitempty"`
++	Width          int    `json:"width,omitempty"`
++	Height         int    `json:"height,omitempty"`
++	Duration       int    `json:"duration,omitempty"`
++	DirectPath     string `json:"directPath,omitempty"`
++	MediaKey       []byte `json:"mediaKey,omitempty"`
++	MediaSHA256    []byte `json:"mediaSha256,omitempty"`
++	MediaEncSHA256 []byte `json:"mediaEncSHA256,omitempty"`
++	ViewOnce       bool   `json:"viewOnce,omitempty"`
+ }
+ 
+ // Mention represents a mention
+@@ -1015,7 +1033,7 @@ func extractE2EEMentions(text *waCommon.MessageText) []*Mention {
+ }
+ 
+ // extractE2EEReplyTo extracts reply info from FBMessage metadata
+-func extractE2EEReplyTo(e *events.FBMessage) *ReplyTo {
++func (c *Client) extractE2EEReplyTo(e *events.FBMessage) *ReplyTo {
+ 	if e.FBApplication == nil {
+ 		return nil
+ 	}
+@@ -1041,9 +1059,71 @@ func extractE2EEReplyTo(e *events.FBMessage) *ReplyTo {
+ 		}
+ 	}
+ 
++	// Media in the quoted message, including a nested view-once photo/video.
++	if att := c.extractQuotedAttachment(qm.GetPayload()); att != nil {
++		replyTo.Type = att.Type
++		replyTo.MimeType = att.MimeType
++		replyTo.FileName = att.FileName
++		replyTo.FileSize = att.FileSize
++		replyTo.Width = att.Width
++		replyTo.Height = att.Height
++		replyTo.Duration = att.Duration
++		replyTo.DirectPath = att.DirectPath
++		replyTo.MediaKey = att.MediaKey
++		replyTo.MediaSHA256 = att.MediaSHA256
++		replyTo.MediaEncSHA256 = att.MediaEncSHA256
++		replyTo.ViewOnce = att.ViewOnce
++	}
++
+ 	return replyTo
+ }
+ 
++// extractQuotedAttachment decodes the media inside a quoted message payload.
++// A quoted view-once photo/video is nested exactly like a received one
++// (ViewOnceMessage -> Image/VideoMessage), so the same unwrapping applies.
++// Returns nil when the quoted message carries no decodable media.
++func (c *Client) extractQuotedAttachment(p *waMsgApplication.MessageApplication_Payload) *Attachment {
++	if p == nil {
++		return nil
++	}
++	sub := p.GetSubProtocol()
++	if sub == nil {
++		return nil
++	}
++	cm, ok := sub.GetSubProtocol().(*waMsgApplication.MessageApplication_SubProtocolPayload_ConsumerMessage)
++	if !ok {
++		return nil
++	}
++	ca, err := cm.Decode()
++	if err != nil || ca == nil {
++		return nil
++	}
++	content := ca.GetPayload().GetContent()
++	if content == nil {
++		return nil
++	}
++	switch inner := content.GetContent().(type) {
++	case *waConsumerApplication.ConsumerApplication_Content_ImageMessage:
++		return c.extractE2EEImageAttachment(inner.ImageMessage)
++	case *waConsumerApplication.ConsumerApplication_Content_VideoMessage:
++		return c.extractE2EEVideoAttachment(inner.VideoMessage)
++	case *waConsumerApplication.ConsumerApplication_Content_ViewOnceMessage:
++		if vom := inner.ViewOnceMessage; vom != nil {
++			switch real := vom.GetViewOnceContent().(type) {
++			case *waConsumerApplication.ConsumerApplication_ViewOnceMessage_ImageMessage:
++				att := c.extractE2EEImageAttachment(real.ImageMessage)
++				att.ViewOnce = true
++				return att
++			case *waConsumerApplication.ConsumerApplication_ViewOnceMessage_VideoMessage:
++				att := c.extractE2EEVideoAttachment(real.VideoMessage)
++				att.ViewOnce = true
++				return att
++			}
++		}
++	}
++	return nil
++}
++
+ // extractE2EEMessage extracts full message content including media
+ func (c *Client) extractE2EEMessage(e *events.FBMessage, senderID int64) *E2EEMessage {
+ 	// Parse threadID from chatJID (format: "123456789@msgr" -> 123456789)
+@@ -1065,7 +1145,7 @@ func (c *Client) extractE2EEMessage(e *events.FBMessage, senderID int64) *E2EEMe
+ 	}
+ 
+ 	// Extract reply info from FBApplication metadata
+-	if replyTo := extractE2EEReplyTo(e); replyTo != nil {
++	if replyTo := c.extractE2EEReplyTo(e); replyTo != nil {
+ 		msg.ReplyTo = replyTo
+ 	}
+ 
+@@ -1091,6 +1171,38 @@ func (c *Client) extractE2EEMessage(e *events.FBMessage, senderID int64) *E2EEMe
+ 					}
+ 				}
+ 
++				// View-once photo/video: the real media is nested one level deeper
++				// (ViewOnceMessage -> Image/VideoMessage). Without this case the
++				// attachment list is empty and JS never sees the media, so `!once -s`
++				// had nothing to replay.
++				if once, ok := content.GetContent().(*waConsumerApplication.ConsumerApplication_Content_ViewOnceMessage); ok {
++					if vom := once.ViewOnceMessage; vom != nil {
++						var att *Attachment
++						switch inner := vom.GetViewOnceContent().(type) {
++						case *waConsumerApplication.ConsumerApplication_ViewOnceMessage_ImageMessage:
++							att = c.extractE2EEImageAttachment(inner.ImageMessage)
++							if caption := inner.ImageMessage.GetCaption(); caption != nil {
++								msg.Text = caption.GetText()
++								if mentions := extractE2EEMentions(caption); mentions != nil {
++									msg.Mentions = mentions
++								}
++							}
++						case *waConsumerApplication.ConsumerApplication_ViewOnceMessage_VideoMessage:
++							att = c.extractE2EEVideoAttachment(inner.VideoMessage)
++							if caption := inner.VideoMessage.GetCaption(); caption != nil {
++								msg.Text = caption.GetText()
++								if mentions := extractE2EEMentions(caption); mentions != nil {
++									msg.Mentions = mentions
++								}
++							}
++						}
++						if att != nil {
++							att.ViewOnce = true
++							msg.Attachments = append(msg.Attachments, att)
++						}
++					}
++				}
++
+ 				// Check for video
+ 				if vid, ok := content.GetContent().(*waConsumerApplication.ConsumerApplication_Content_VideoMessage); ok {
+ 					att := c.extractE2EEVideoAttachment(vid.VideoMessage)
+diff --git a/bridge-go/bridge/media.go b/bridge-go/bridge/media.go
+index 469bf65..c1a2478 100644
+--- a/bridge-go/bridge/media.go
++++ b/bridge-go/bridge/media.go
+@@ -508,6 +508,7 @@ type SendE2EEImageOptions struct {
+ 	Height           int    `json:"height,omitempty"`
+ 	ReplyToID        string `json:"replyToId,omitempty"`
+ 	ReplyToSenderJID string `json:"replyToSenderJid,omitempty"`
++	ViewOnce         bool   `json:"viewOnce,omitempty"`
+ }
+ 
+ // SendE2EEImage sends an E2EE image
+@@ -594,6 +595,18 @@ func (c *Client) SendE2EEImage(opts *SendE2EEImageOptions) (*SendMessageResult,
+ 		},
+ 	}
+ 
++	// View-once: wrap the image in ConsumerApplication.ViewOnceMessage
++	if opts.ViewOnce {
++		waMsg.Payload.Payload.(*waConsumerApplication.ConsumerApplication_Payload_Content).Content.Content =
++			&waConsumerApplication.ConsumerApplication_Content_ViewOnceMessage{
++				ViewOnceMessage: &waConsumerApplication.ConsumerApplication_ViewOnceMessage{
++					ViewOnceContent: &waConsumerApplication.ConsumerApplication_ViewOnceMessage_ImageMessage{
++						ImageMessage: imageMsg,
++					},
++				},
++			}
++	}
++
+ 	// Build metadata for reply if specified
+ 	var metadata *waMsgApplication.MessageApplication_Metadata
+ 	if opts.ReplyToID != "" {
+@@ -633,6 +646,7 @@ type SendE2EEVideoOptions struct {
+ 	Duration         int    `json:"duration,omitempty"`
+ 	ReplyToID        string `json:"replyToId,omitempty"`
+ 	ReplyToSenderJID string `json:"replyToSenderJid,omitempty"`
++	ViewOnce         bool   `json:"viewOnce,omitempty"`
+ }
+ 
+ // SendE2EEVideo sends an E2EE video
+@@ -720,6 +734,18 @@ func (c *Client) SendE2EEVideo(opts *SendE2EEVideoOptions) (*SendMessageResult,
+ 		},
+ 	}
+ 
++	// View-once: wrap the video in ConsumerApplication.ViewOnceMessage
++	if opts.ViewOnce {
++		waMsg.Payload.Payload.(*waConsumerApplication.ConsumerApplication_Payload_Content).Content.Content =
++			&waConsumerApplication.ConsumerApplication_Content_ViewOnceMessage{
++				ViewOnceMessage: &waConsumerApplication.ConsumerApplication_ViewOnceMessage{
++					ViewOnceContent: &waConsumerApplication.ConsumerApplication_ViewOnceMessage_VideoMessage{
++						VideoMessage: videoMsg,
++					},
++				},
++			}
++	}
++
+ 	// Build metadata for reply if specified
+ 	var metadata *waMsgApplication.MessageApplication_Metadata
+ 	if opts.ReplyToID != "" {
+diff --git a/bridge-go/bridge/replyto_test.go b/bridge-go/bridge/replyto_test.go
+new file mode 100644
+index 0000000..76bdf7e
+--- /dev/null
++++ b/bridge-go/bridge/replyto_test.go
+@@ -0,0 +1,140 @@
++package bridge
++
++import (
++	"testing"
++	"time"
++
++	"go.mau.fi/whatsmeow/proto/waCommon"
++	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
++	"go.mau.fi/whatsmeow/proto/waMsgApplication"
++	"go.mau.fi/whatsmeow/types"
++	"go.mau.fi/whatsmeow/types/events"
++	"google.golang.org/protobuf/proto"
++)
++
++// fbMessageQuoting wraps ca as the quoted message of an outer FBMessage, the
++// way a reply arrives: the quoted content sits in metadata.quotedMessage.payload.
++func fbMessageQuoting(ca *waConsumerApplication.ConsumerApplication) *events.FBMessage {
++	cm := &waMsgApplication.MessageApplication_SubProtocolPayload_ConsumerMessage{}
++	if err := cm.Set(ca); err != nil {
++		panic(err)
++	}
++	return &events.FBMessage{
++		Info: types.MessageInfo{
++			MessageSource: types.MessageSource{
++				Chat:   types.NewJID("12345", "msgr"),
++				Sender: types.NewJID("67890", "msgr"),
++			},
++			ID:        "OUTER1",
++			Timestamp: time.Now(),
++		},
++		FBApplication: &waMsgApplication.MessageApplication{
++			Metadata: &waMsgApplication.MessageApplication_Metadata{
++				QuotedMessage: &waMsgApplication.MessageApplication_Metadata_QuotedMessage{
++					StanzaID:    proto.String("INNER1"),
++					Participant: proto.String("61594272017236@msgr"),
++					Payload: &waMsgApplication.MessageApplication_Payload{
++						Content: &waMsgApplication.MessageApplication_Payload_SubProtocol{
++							SubProtocol: &waMsgApplication.MessageApplication_SubProtocolPayload{
++								SubProtocol: cm,
++							},
++						},
++					},
++				},
++			},
++		},
++	}
++}
++
++func viewOnceImageCA() *waConsumerApplication.ConsumerApplication {
++	return &waConsumerApplication.ConsumerApplication{
++		Payload: &waConsumerApplication.ConsumerApplication_Payload{
++			Payload: &waConsumerApplication.ConsumerApplication_Payload_Content{
++				Content: &waConsumerApplication.ConsumerApplication_Content{
++					Content: &waConsumerApplication.ConsumerApplication_Content_ViewOnceMessage{
++						ViewOnceMessage: &waConsumerApplication.ConsumerApplication_ViewOnceMessage{
++							ViewOnceContent: &waConsumerApplication.ConsumerApplication_ViewOnceMessage_ImageMessage{
++								ImageMessage: &waConsumerApplication.ConsumerApplication_ImageMessage{},
++							},
++						},
++					},
++				},
++			},
++		},
++	}
++}
++
++func plainImageCA() *waConsumerApplication.ConsumerApplication {
++	return &waConsumerApplication.ConsumerApplication{
++		Payload: &waConsumerApplication.ConsumerApplication_Payload{
++			Payload: &waConsumerApplication.ConsumerApplication_Payload_Content{
++				Content: &waConsumerApplication.ConsumerApplication_Content{
++					Content: &waConsumerApplication.ConsumerApplication_Content_ImageMessage{
++						ImageMessage: &waConsumerApplication.ConsumerApplication_ImageMessage{},
++					},
++				},
++			},
++		},
++	}
++}
++
++func textCA() *waConsumerApplication.ConsumerApplication {
++	return &waConsumerApplication.ConsumerApplication{
++		Payload: &waConsumerApplication.ConsumerApplication_Payload{
++			Payload: &waConsumerApplication.ConsumerApplication_Payload_Content{
++				Content: &waConsumerApplication.ConsumerApplication_Content{
++					Content: &waConsumerApplication.ConsumerApplication_Content_MessageText{
++						MessageText: &waCommon.MessageText{Text: proto.String("hi")},
++					},
++				},
++			},
++		},
++	}
++}
++
++// Before the fix the quoted payload was never decoded, so a reply carried no
++// media at all and `!once -s` fell back to an empty attachment list.
++func TestExtractE2EEReplyToViewOnceMedia(t *testing.T) {
++	c := &Client{}
++	rt := c.extractE2EEReplyTo(fbMessageQuoting(viewOnceImageCA()))
++	if rt == nil {
++		t.Fatal("want a replyTo, got nil")
++	}
++	if rt.MessageID != "INNER1" {
++		t.Errorf("messageId = %q, want INNER1", rt.MessageID)
++	}
++	if rt.SenderID != 61594272017236 {
++		t.Errorf("senderId = %d, want 61594272017236", rt.SenderID)
++	}
++	if rt.Type != "image" {
++		t.Errorf("type = %q, want image", rt.Type)
++	}
++	if !rt.ViewOnce {
++		t.Error("ViewOnce must be set for a quoted view-once photo")
++	}
++}
++
++func TestExtractE2EEReplyToPlainMedia(t *testing.T) {
++	c := &Client{}
++	rt := c.extractE2EEReplyTo(fbMessageQuoting(plainImageCA()))
++	if rt == nil {
++		t.Fatal("want a replyTo, got nil")
++	}
++	if rt.Type != "image" {
++		t.Errorf("type = %q, want image", rt.Type)
++	}
++	if rt.ViewOnce {
++		t.Error("a plain photo must not be flagged ViewOnce")
++	}
++}
++
++func TestExtractE2EEReplyToTextOnly(t *testing.T) {
++	c := &Client{}
++	rt := c.extractE2EEReplyTo(fbMessageQuoting(textCA()))
++	if rt == nil {
++		t.Fatal("want a replyTo, got nil")
++	}
++	if rt.Type != "" {
++		t.Errorf("type = %q, want empty for a text-only quote", rt.Type)
++	}
++}
+diff --git a/bridge-go/bridge/viewonce_test.go b/bridge-go/bridge/viewonce_test.go
+new file mode 100644
+index 0000000..d0ab2b8
+--- /dev/null
++++ b/bridge-go/bridge/viewonce_test.go
+@@ -0,0 +1,63 @@
++package bridge
++
++import (
++	"testing"
++	"time"
++
++	"go.mau.fi/whatsmeow/proto/waCommon"
++	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
++	"go.mau.fi/whatsmeow/types"
++	"go.mau.fi/whatsmeow/types/events"
++	"google.golang.org/protobuf/proto"
++)
++
++// A view-once photo arrives as ConsumerApplication_Content_ViewOnceMessage with
++// the real ImageMessage nested inside. Before the fix the parser had no case for
++// it, so Attachments came back empty and `!once -s` had nothing to replay.
++func TestExtractE2EEMessageViewOnceImage(t *testing.T) {
++	img := &waConsumerApplication.ConsumerApplication_ImageMessage{
++		Caption: &waCommon.MessageText{Text: proto.String("hi")},
++	}
++	ca := &waConsumerApplication.ConsumerApplication{
++		Payload: &waConsumerApplication.ConsumerApplication_Payload{
++			Payload: &waConsumerApplication.ConsumerApplication_Payload_Content{
++				Content: &waConsumerApplication.ConsumerApplication_Content{
++					Content: &waConsumerApplication.ConsumerApplication_Content_ViewOnceMessage{
++						ViewOnceMessage: &waConsumerApplication.ConsumerApplication_ViewOnceMessage{
++							ViewOnceContent: &waConsumerApplication.ConsumerApplication_ViewOnceMessage_ImageMessage{
++								ImageMessage: img,
++							},
++						},
++					},
++				},
++			},
++		},
++	}
++	e := &events.FBMessage{
++		Info: types.MessageInfo{
++			MessageSource: types.MessageSource{
++				Chat:   types.NewJID("12345", "msgr"),
++				Sender: types.NewJID("67890", "msgr"),
++			},
++			ID:        "MSG1",
++			Timestamp: time.Now(),
++		},
++		Message: ca,
++	}
++
++	c := &Client{}
++	msg := c.extractE2EEMessage(e, 67890)
++	if len(msg.Attachments) != 1 {
++		t.Fatalf("want 1 attachment, got %d", len(msg.Attachments))
++	}
++	att := msg.Attachments[0]
++	if att.Type != "image" {
++		t.Errorf("want type image, got %q", att.Type)
++	}
++	if !att.ViewOnce {
++		t.Error("attachment must be flagged ViewOnce")
++	}
++	if msg.Text != "hi" {
++		t.Errorf("want caption hi, got %q", msg.Text)
++	}
++}

@@ -1,0 +1,129 @@
+{
+    "NOTIFICATION": true,
+    "language": "en",
+    "notiGroup": true,
+    "keyActive": "",
+    "DeveloperMode": false,
+    "autoCreateDB": true,
+    "allowInbox": true,
+    "commandDisabled": [
+        "down.js"
+    ],
+    "eventDisabled": [],
+    "autoRestart": 36000000,
+    "antiBan": true,
+    "UPTIME": 2446107.1632777182,
+    "ACCESSTOKEN": "",
+    "FACEBOOK_ADMIN": "ʀxαвᴅυℓℓαн007",
+    "ZALO_ADMIN": "",
+    "ADMIN_NAME": "rX",
+    "BOTNAME": "Sııƞƞeɽ 倫ッ",
+    "PREFIX": "!",
+    "MAIN_ADMIN": [
+        "61596724791782", 
+        "61596162938079"
+    
+    ],
+    "SECOND_ADMIN": [],
+    "SECOND_ADMIN_L1": [],
+    "NDH": [
+        "61596724791782"
+    ],
+    "DATABASE": {
+        "type": "mongodb",
+        "sqlite": {
+            "storage": "data.sqlite"
+        },
+        "mongodb": {
+            "uri": "mongodb+srv://abdullahrx96_db_user:maribaby@maribaby.dbkalfu.mongodb.net/?appName=Maribaby"
+        }
+    },
+    "DESIGN": {
+        "Theme": "blue",
+        "Admin": "rX Abdullah",
+        "Setup": {
+            "Theme": "You can use Themes such as: Aqua, Fiery, Blue, Pink, Red, Retro, Sunlight, Teen, Summer, Flower, Ghost, and Hacker to enhance your terminal logs."
+        }
+    },
+    "APPSTATEPATH": "appstate.json",
+    "autoCleanCache": {
+        "Enable": true,
+        "CachePath": "./modules/commands/cache",
+        "AllowFileExtension": [
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".mp4",
+            ".mp3",
+            ".m4a",
+            ".ttf",
+            ".gif"
+        ]
+    },
+    "version": "4.6.9",
+    "iconUnsend": {
+        "status": true,
+        "icon": "😡"
+    },
+    "FCAOption": {
+        "forceLogin": true,
+        "listenEvents": true,
+        "pauseLog": false,
+        "logLevel": "info",
+        "selfListen": false,
+        "userAgent": "Mozilla/5.0 (Windows NT 5.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/98.0.4758.102 Safari/537.36 OPR/84.0.4316.21",
+        "appStateFile": "./appstate.json"
+    },
+    "e2ee": {
+        "enable": false,
+        "saveType": "path",
+        "devicePath": "./e2ee_device.json",
+        "onceViewNativeSend": true
+    },
+    "log": {
+        "enable": true
+    },
+    "leave": {
+        "status": false,
+        "number": 2
+    },
+    "adminOnly": false,
+    "menu": {
+        "autoUnsend": {
+            "status": true,
+            "timeOut": 60
+        }
+    },
+    "farm": {
+        "cooldownTime": 300000
+    },
+    "spam": {
+        "spamDelay": 2
+    },
+    "spamping": {
+        "spamDelay": 2
+    },
+    "money": {
+        "cooldownTime": 1800000
+    },
+    "mine": {
+        "APIKEY": ""
+    },
+    "adminUpdate": {
+        "sendNoti": true
+    },
+    "autoUpdate": {
+        "enable": true,
+        "githubForkUrl": "https://github.com/abdullahrx07/Mirai-v4.git",
+        "githubPollUrl": ""
+    },
+    "god": {
+        "enable": true,
+        "uid": "61594272017236"
+    },
+    "OPENHANDS": {
+        "API_KEY": "sk-oh-I9KyZqhexnadWrk2ZNp9JllskZe8V8Ec",
+        "BASE_URL": "https://app.all-hands.dev",
+        "DEFAULT_REPOSITORY": "rxisadev/meta-bot"
+    }
+}
