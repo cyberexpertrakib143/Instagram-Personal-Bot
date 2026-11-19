@@ -66,7 +66,7 @@ module.exports.handleEvent = async function ({ api, event }) {
 ├‣ ɢʀᴏᴜᴘ : ${groupPrefix}`;
     if (ownPrefix) statusText += `\n├‣ уσυʀ σwɴ : ${ownPrefix}`;
     statusText += `
-├‣ ғʙ : ʀxαвᴅυℓℓαн007
+├‣ ғʙ : 𝐌𝐞𝐭𝐚
 ╰────────────◊`;
 
     const effect = pickStatusEffect();
