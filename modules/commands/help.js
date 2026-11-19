@@ -120,8 +120,8 @@ module.exports.run = async function ({ api, event, args }) {
 
     msg += `🐐 GoatBot  ✨ Mirai\n`;
     msg += `⭔ Type ${global.config.PREFIX}help [command] to see details\n`;
-    msg += `╭─[⋆˚Mirai boT⋆˚]\n`;
-    msg += `╰‣ 𝐀𝐝𝐦𝐢𝐧 : 𝐫𝐗 \n`;
+    msg += `╭─[⋆˚𝐌𝐨𝐮 boT⋆˚]\n`;
+    msg += `╰‣ 𝐀𝐝𝐦𝐢𝐧 : 𝐌𝐞𝐭𝐚 \n`;
     msg += `╰‣ 𝐑𝐢𝐩𝐨𝐫𝐭 : !callad (yourmsg)\n`;
     msg += `╰‣ 𝐓𝐲𝐩𝐞 !help2 𝐭𝐨 𝐬𝐞𝐞 𝐧𝐞𝐱𝐭 𝐩𝐚𝐠𝐞\n`;
 
